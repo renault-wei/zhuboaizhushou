@@ -169,6 +169,7 @@ void main() {
     });
     final backend = FakeBackend(
       lives: <Map<String, dynamic>>[_live('live-ended', 'ended')],
+      speechOut: <Uint8List>[speakerTestWav(1)],
     );
     final player = RecordingSpeechOutPlayer();
     final keepAlive = RecordingKeepAliveBridge();
@@ -181,6 +182,16 @@ void main() {
     );
     addTearDown(container.dispose);
 
+    // 先让出声真正启用（保活前台服务已拉起）—— 模拟上一场还在播
+    container.read(assistantSpeakerControllerProvider.notifier).start(
+          liveId: 'live-ended',
+        );
+    await waitUntilCondition(
+      () => keepAlive.startCalls == 1,
+      reason: '出声启用应先拉起前台服务',
+    );
+
+    // 监督者复查：场次已进终态 → 停出声 + 释放保活 + 忘掉线索
     container.read(speakerSupervisorProvider).start();
 
     final prefs = await SharedPreferences.getInstance();
@@ -189,7 +200,6 @@ void main() {
       reason: '终态场次不应再被监督者反复拉起',
     );
     expect(container.read(assistantSpeakerControllerProvider).enabled, isFalse);
-    // 即便走过 start→stop，前台服务也必须成对释放
     expect(keepAlive.stopCalls, greaterThanOrEqualTo(1));
   });
 
@@ -237,7 +247,8 @@ void main() {
     await bridge.stop();
 
     expect(calls.map((c) => c.method), <String>['start', 'stop']);
-    final args = calls.first.arguments as Map<String, String?>;
+    // MethodChannel 传过来的参数是 _Map<Object?, Object?>，不能直接 cast 成 Map<String, String?>
+    final args = (calls.first.arguments as Map).cast<Object?, Object?>();
     expect(args['title'], 'AI 语音助播运行中');
     expect(args['content'], '请勿清理后台');
   });
