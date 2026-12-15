@@ -42,7 +42,11 @@ jobs:
           echo "$code" > "$GITHUB_WORKSPACE/flutter-test-exit.txt"
           exit "$code"
 
-      # ---------- 2) 打包可安装的 APK（真机测试用） ----------
+      # ---------- 2) Android SDK（打包与模拟器共用） ----------
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      # ---------- 3) 打包可安装的 APK（真机测试用） ----------
       - name: Build debug APK
         id: build_apk
         working-directory: app
@@ -59,16 +63,13 @@ jobs:
           fi
           exit "$code"
 
-      # ---------- 3) Android 模拟器：伪真机集成测试 ----------
+      # ---------- 4) Android 模拟器：伪真机集成测试 ----------
       - name: Enable KVM
         id: kvm
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Install emulator system image
         run: |
@@ -94,7 +95,7 @@ jobs:
           echo "$code" > "$GITHUB_WORKSPACE/integration-test-exit.txt"
           exit "$code"
 
-      # ---------- 4) 结果与 APK 一并写回 ci-results 分支 ----------
+      # ---------- 5) 结果与 APK 一并写回 ci-results 分支 ----------
       - name: Publish result and APK to ci-results branch
         if: always()
         shell: bash
