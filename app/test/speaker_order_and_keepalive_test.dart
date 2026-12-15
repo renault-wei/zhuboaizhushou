@@ -42,14 +42,13 @@ void main() {
   test('顺序①：插播排在台本前面，且不占用台本序号', () async {
     final backend = FakeBackend(
       speechOut: <Uint8List>[speakerTestWav(1), speakerTestWav(2), speakerTestWav(3)],
-      speechInsertions: <Map<String, dynamic>>[
-        <String, dynamic>{
-          'kind': 'reply',
-          'text': '插播优先',
-          'bytes': speakerTestWav(9),
-        },
-      ],
     );
+    // speechInsertions 是实例字段（不是构造参数）—— 构造后直接塞
+    backend.speechInsertions.add(<String, dynamic>{
+      'kind': 'reply',
+      'text': '插播优先',
+      'bytes': speakerTestWav(9),
+    });
     final player = RecordingSpeechOutPlayer();
     final controller = AssistantSpeakerController(
       ApiClient(buildMockDio(backend)),

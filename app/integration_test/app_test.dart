@@ -49,14 +49,13 @@ void main() {
         speakerTestWav(2),
         speakerTestWav(3),
       ],
-      speechInsertions: <Map<String, dynamic>>[
-        <String, dynamic>{
-          'kind': 'reply',
-          'text': '插播优先',
-          'bytes': speakerTestWav(9),
-        },
-      ],
     );
+    // speechInsertions 是实例字段（不是构造参数）—— 构造后直接塞
+    backend.speechInsertions.add(<String, dynamic>{
+      'kind': 'reply',
+      'text': '插播优先',
+      'bytes': speakerTestWav(9),
+    });
     final player = RecordingSpeechOutPlayer();
     final keepAlive = RecordingKeepAliveBridge();
     final container = _buildContainer(
