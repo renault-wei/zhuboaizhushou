@@ -1,0 +1,67 @@
+name: flutter-test
+
+on:
+  push:
+    branches:
+      - 'ci/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          version: '3.50.2'
+          cache: true
+
+      - name: Show versions
+        run: flutter --version
+
+      - name: Install dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Run tests
+        id: run_tests
+        working-directory: app
+        shell: bash
+        run: |
+          set +e
+          flutter test --reporter expanded 2>&1 | tee "$GITHUB_WORKSPACE/flutter-test-output.txt"
+          code=${PIPESTATUS[0]}
+          echo "$code" > "$GITHUB_WORKSPACE/flutter-test-exit.txt"
+          exit "$code"
+
+      - name: Publish result to ci-results branch
+        if: always()
+        shell: bash
+        run: |
+          result="PASS"
+          if [ -f flutter-test-exit.txt ] && [ "$(cat flutter-test-exit.txt)" != "0" ]; then
+            result="FAIL"
+          fi
+          {
+            echo "TEST_RESULT"
+            echo "==========="
+            echo "status=$result"
+            echo "commit=$GITHUB_SHA"
+            echo ""
+            echo "---- flutter test output ----"
+            cat flutter-test-output.txt 2>/dev/null || true
+          } > "$GITHUB_WORKSPACE/TEST_RESULT.md"
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git fetch origin ci-results || true
+          git checkout -B ci-results
+          git add -f "$GITHUB_WORKSPACE/TEST_RESULT.md"
+          git commit -m "ci: test result $result for $GITHUB_SHA" || true
+          git push -f origin ci-results
