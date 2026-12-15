@@ -1,0 +1,138 @@
+name: flutter-test
+
+on:
+  push:
+    branches:
+      - 'ci/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # 必须 checkout 触发本次 run 的 ci/** 分支，否则永远测 main 基线
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          version: '3.50.2'
+          cache: true
+
+      - name: Show versions
+        run: flutter --version
+
+      - name: Install dependencies
+        working-directory: app
+        run: flutter pub get
+
+      # ---------- 1) Dart 层：198+ 单测 + keepalive / 顺序专项 ----------
+      - name: Run unit / widget tests
+        id: run_tests
+        working-directory: app
+        shell: bash
+        run: |
+          set +e
+          flutter test --reporter expanded 2>&1 | tee "$GITHUB_WORKSPACE/flutter-test-output.txt"
+          code=${PIPESTATUS[0]}
+          echo "$code" > "$GITHUB_WORKSPACE/flutter-test-exit.txt"
+          exit "$code"
+
+      # ---------- 2) 打包可安装的 APK（真机测试用） ----------
+      - name: Build debug APK
+        id: build_apk
+        working-directory: app
+        shell: bash
+        run: |
+          set +e
+          flutter build apk --debug 2>&1 | tee "$GITHUB_WORKSPACE/apk-build-output.txt"
+          code=${PIPESTATUS[0]}
+          echo "$code" > "$GITHUB_WORKSPACE/apk-build-exit.txt"
+          if [ "$code" = "0" ]; then
+            mkdir -p "$GITHUB_WORKSPACE/artifacts"
+            cp app/build/app/outputs/flutter-apk/app-debug.apk "$GITHUB_WORKSPACE/artifacts/starvoice-debug.apk"
+            sha256sum "$GITHUB_WORKSPACE/artifacts/starvoice-debug.apk" | awk '{print $1}' > "$GITHUB_WORKSPACE/artifacts/starvoice-debug.apk.sha256"
+          fi
+          exit "$code"
+
+      # ---------- 3) Android 模拟器：伪真机集成测试 ----------
+      - name: Enable KVM
+        id: kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install emulator system image
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
+          echo "no" | avdmanager create avd -n test_avd -k "system-images;android-35;google_apis;x86_64" --device "pixel_7"
+
+      - name: Start Android emulator
+        run: |
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test_avd -no-audio -no-window -gpu swiftshader_indirect -no-snapshot > "$GITHUB_WORKSPACE/emulator.log" 2>&1 &
+          adb wait-for-device
+          adb shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 1; done'
+          adb shell input keyevent 82
+          adb devices
+
+      - name: Run integration tests on emulator
+        id: run_integration
+        working-directory: app
+        shell: bash
+        run: |
+          set +e
+          flutter test integration_test/ -d emulator-5554 --reporter expanded 2>&1 | tee "$GITHUB_WORKSPACE/integration-test-output.txt"
+          code=${PIPESTATUS[0]}
+          echo "$code" > "$GITHUB_WORKSPACE/integration-test-exit.txt"
+          exit "$code"
+
+      # ---------- 4) 结果与 APK 一并写回 ci-results 分支 ----------
+      - name: Publish result and APK to ci-results branch
+        if: always()
+        shell: bash
+        run: |
+          unit="FAIL"
+          if [ -f flutter-test-exit.txt ] && [ "$(cat flutter-test-exit.txt)" = "0" ]; then unit="PASS"; fi
+          apk="FAIL"
+          if [ -f apk-build-exit.txt ] && [ "$(cat apk-build-exit.txt)" = "0" ]; then apk="PASS"; fi
+          integ="FAIL"
+          if [ -f integration-test-exit.txt ] && [ "$(cat integration-test-exit.txt)" = "0" ]; then integ="PASS"; fi
+          overall="FAIL"
+          if [ "$unit" = "PASS" ] && [ "$apk" = "PASS" ] && [ "$integ" = "PASS" ]; then overall="PASS"; fi
+          {
+            echo "TEST_RESULT"
+            echo "==========="
+            echo "status=$overall"
+            echo "unit=$unit"
+            echo "apk_build=$apk"
+            echo "integration=$integ"
+            echo "commit=$GITHUB_SHA"
+            echo "branch=${GITHUB_REF_NAME}"
+            echo ""
+            echo "---- unit / widget test output ----"
+            cat flutter-test-output.txt 2>/dev/null || true
+            echo ""
+            echo "---- apk build output ----"
+            cat apk-build-output.txt 2>/dev/null || true
+            echo ""
+            echo "---- integration test output ----"
+            cat integration-test-output.txt 2>/dev/null || true
+          } > "$GITHUB_WORKSPACE/TEST_RESULT.md"
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git fetch origin ci-results || true
+          git checkout -f -B ci-results
+          git add -f "$GITHUB_WORKSPACE/TEST_RESULT.md"
+          if [ -d "$GITHUB_WORKSPACE/artifacts" ]; then
+            git add -f "$GITHUB_WORKSPACE/artifacts/"
+          fi
+          git commit -m "ci: result=$overall unit=$unit apk=$apk integration=$integ for $GITHUB_SHA" || true
+          git push -f origin ci-results
