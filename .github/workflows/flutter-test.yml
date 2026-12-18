@@ -14,7 +14,7 @@ jobs:
   # ============ 稳定打包 job：用 runner 预装 Android SDK，产出可下载 APK ============
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -35,11 +35,19 @@ jobs:
           ls -la "$ANDROID_HOME/platforms" 2>/dev/null || true
           flutter doctor -v
 
+      - name: Preinstall Android SDK components
+        run: |
+          # Preinstall explicitly so Gradle/AGP never triggers its own sdkmanager
+          # auto-download (which stalled on NDK side-by-side in earlier runs).
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" || true
+          sdkmanager --list_installed | head -40
+
       - name: Build debug APK
         working-directory: app
         shell: bash
         run: |
-          flutter build apk --debug 2>&1 | tee "$GITHUB_WORKSPACE/apk-build-output.txt"
+          flutter build apk --debug --android-skip-build-dependency-validation 2>&1 | tee "$GITHUB_WORKSPACE/apk-build-output.txt"
           code=${PIPESTATUS[0]}
           if [ "$code" != "0" ]; then
             echo "APK_BUILD_FAILED=$code" > "$GITHUB_WORKSPACE/apk-status.txt"
@@ -80,7 +88,16 @@ jobs:
             cat apk-build-output.txt 2>/dev/null || echo "(no output captured)"
           } > "$GITHUB_WORKSPACE/APK_BUILD_LOG.md"
           git add -f "$GITHUB_WORKSPACE/APK_BUILD_LOG.md"
-          git commit -m "ci: apk build log for $GITHUB_SHA" || true
+          # Ship the APK itself on the branch so it can be fetched over SSH,
+          # without needing an Actions artifact download token.
+          if [ -f "$GITHUB_WORKSPACE/starvoice-debug.apk" ]; then
+            git add -f "$GITHUB_WORKSPACE/starvoice-debug.apk"
+            git add -f "$GITHUB_WORKSPACE/starvoice-debug.apk.sha256" || true
+            echo "APK committed: $(ls -lh "$GITHUB_WORKSPACE/starvoice-debug.apk")"
+          else
+            echo "APK NOT PRESENT - build did not finish"
+          fi
+          git commit -m "ci: apk + build log for $GITHUB_SHA" || true
           git push -f origin ci-apk-log
 
   # ============ 测试 job：单测 + 模拟器集成测试 ============

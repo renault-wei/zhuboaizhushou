@@ -7,7 +7,8 @@ plugins {
 android {
     namespace = "cn.starvoice.starvoice_app"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // No native (C/C++) code in this project: declaring ndkVersion makes AGP
+    // auto-download a ~1GB NDK side-by-side, which stalls the build.
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
