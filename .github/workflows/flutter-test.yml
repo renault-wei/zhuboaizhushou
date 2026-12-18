@@ -70,35 +70,43 @@ jobs:
             apk-status.txt
           if-no-files-found: warn
 
-      - name: Publish APK build log to ci-apk-log branch
+      - name: Publish APK and build log to ci-apk-log branch
         if: always()
         shell: bash
         run: |
+          set -x
           git config user.name "ci-bot"
           git config user.email "ci-bot@users.noreply.github.com"
-          git fetch origin ci-apk-log || true
-          git checkout -f -B ci-apk-log
+          # Stash artifacts outside the workspace before switching branches.
+          mkdir -p /tmp/ciapk
+          for f in starvoice-debug.apk starvoice-debug.apk.sha256 apk-build-output.txt apk-status.txt; do
+            cp -f "$GITHUB_WORKSPACE/$f" /tmp/ciapk/ 2>/dev/null || true
+          done
+          # Orphan branch: do NOT base it on the current HEAD (which would drag
+          # the whole source tree plus a 74MB APK into one commit/push).
+          git checkout --orphan ci-apk-log
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          cp -f /tmp/ciapk/* "$GITHUB_WORKSPACE/" 2>/dev/null || true
           {
             echo "APK_BUILD"
             echo "========="
-            echo "status_file=$(cat apk-status.txt 2>/dev/null || echo MISSING)"
+            echo "status_file=$(cat "$GITHUB_WORKSPACE/apk-status.txt" 2>/dev/null || echo MISSING)"
             echo "commit=$GITHUB_SHA"
             echo ""
             echo "---- flutter build apk output ----"
-            cat apk-build-output.txt 2>/dev/null || echo "(no output captured)"
+            cat "$GITHUB_WORKSPACE/apk-build-output.txt" 2>/dev/null || echo "(no output captured)"
           } > "$GITHUB_WORKSPACE/APK_BUILD_LOG.md"
-          git add -f "$GITHUB_WORKSPACE/APK_BUILD_LOG.md"
+          git add -f APK_BUILD_LOG.md
           # Ship the APK itself on the branch so it can be fetched over SSH,
           # without needing an Actions artifact download token.
           if [ -f "$GITHUB_WORKSPACE/starvoice-debug.apk" ]; then
-            git add -f "$GITHUB_WORKSPACE/starvoice-debug.apk"
-            git add -f "$GITHUB_WORKSPACE/starvoice-debug.apk.sha256" || true
+            git add -f starvoice-debug.apk starvoice-debug.apk.sha256
             echo "APK committed: $(ls -lh "$GITHUB_WORKSPACE/starvoice-debug.apk")"
           else
             echo "APK NOT PRESENT - build did not finish"
           fi
           git commit -m "ci: apk + build log for $GITHUB_SHA" || true
-          git push -f origin ci-apk-log
+          git push -f origin HEAD:refs/heads/ci-apk-log
 
   # ============ 测试 job：单测 + 模拟器集成测试 ============
   test:
