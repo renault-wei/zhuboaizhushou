@@ -77,6 +77,8 @@ jobs:
           set -x
           git config user.name "ci-bot"
           git config user.email "ci-bot@users.noreply.github.com"
+          # Default http.postBuffer is 1MB -> pushing a 74MB APK blob fails.
+          git config --global http.postBuffer 524288000
           # Stash artifacts outside the workspace before switching branches.
           mkdir -p /tmp/ciapk
           for f in starvoice-debug.apk starvoice-debug.apk.sha256 apk-build-output.txt apk-status.txt; do
@@ -106,7 +108,7 @@ jobs:
             echo "APK NOT PRESENT - build did not finish"
           fi
           git commit -m "ci: apk + build log for $GITHUB_SHA" || true
-          git push -f origin HEAD:refs/heads/ci-apk-log
+          git push -f origin ci-apk-log
 
   # ============ 测试 job：单测 + 模拟器集成测试 ============
   test:
